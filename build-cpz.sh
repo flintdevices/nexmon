@@ -38,16 +38,21 @@ sudo apt-get install -y \
     libisl23:armhf libmpfr6:armhf libmpc3:armhf libc6:armhf libstdc++6:armhf \
     libnl-3-dev libnl-genl-3-dev pkg-config
 
-# Older nexmon's bundled 32-bit ARM gcc 5.4 wants libisl.so.10 / libmpfr.so.4,
-# names that newer Debian/Raspberry Pi OS ships under different version
-# suffixes (same fix the upstream README documents for 64-bit hosts).
-ISL=$(find /usr/lib -iname "libisl.so.2*" | head -1)
-MPFR=$(find /usr/lib -iname "libmpfr.so.6*" ! -iname "*.so.6.*" | head -1)
-if [ -n "$ISL" ] && [ ! -e "$(dirname "$ISL")/libisl.so.10" ]; then
-    sudo ln -sf "$ISL" "$(dirname "$ISL")/libisl.so.10"
+# Older nexmon's bundled 32-bit ARM gcc 5.4 (cc1 is itself a 32-bit armhf
+# binary) wants libisl.so.10 / libmpfr.so.4, names that newer Debian/
+# Raspberry Pi OS ship under different version suffixes (same fix the
+# upstream README documents for 64-bit hosts). Must search specifically
+# under the armhf multiarch dir — a generic /usr/lib search can match the
+# native aarch64 copy first and symlink in the wrong directory, where the
+# 32-bit cc1 will never look.
+ARMHF_LIBDIR=/usr/lib/arm-linux-gnueabihf
+ISL=$(find "$ARMHF_LIBDIR" -iname "libisl.so.2*" | head -1)
+MPFR=$(find "$ARMHF_LIBDIR" -iname "libmpfr.so.6*" ! -iname "*.so.6.*" | head -1)
+if [ -n "$ISL" ] && [ ! -e "$ARMHF_LIBDIR/libisl.so.10" ]; then
+    sudo ln -sf "$ISL" "$ARMHF_LIBDIR/libisl.so.10"
 fi
-if [ -n "$MPFR" ] && [ ! -e "$(dirname "$MPFR")/libmpfr.so.4" ]; then
-    sudo ln -sf "$MPFR" "$(dirname "$MPFR")/libmpfr.so.4"
+if [ -n "$MPFR" ] && [ ! -e "$ARMHF_LIBDIR/libmpfr.so.4" ]; then
+    sudo ln -sf "$MPFR" "$ARMHF_LIBDIR/libmpfr.so.4"
 fi
 
 echo "==> Building buildtools + extracting base firmware (source setup_env.sh)..."
