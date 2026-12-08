@@ -12,6 +12,9 @@ on:
       - ".github/workflows/build-cpz.yml"
   workflow_dispatch: {}
 
+permissions:
+  contents: write
+
 jobs:
   build:
     # nexutil links against the host's native libnl; it is NOT cross-compiled,
