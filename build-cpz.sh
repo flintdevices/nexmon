@@ -34,7 +34,7 @@ echo "==> Installing build dependencies..."
 sudo dpkg --add-architecture armhf
 sudo apt-get update -qq
 sudo apt-get install -y \
-    git gawk qpdf flex bison xxd \
+    git gawk qpdf flex bison libfl-dev xxd \
     libisl23:armhf libmpfr6:armhf libmpc3:armhf libc6:armhf libstdc++6:armhf \
     libnl-3-dev libnl-genl-3-dev pkg-config
 
