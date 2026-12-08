@@ -1,0 +1,50 @@
+name: Build CardputerZero (CYW43439) monitor-mode artifacts
+
+on:
+  push:
+    branches: [flint-cpz]
+    paths:
+      - "build-cpz.sh"
+      - "firmwares/bcm43439a0/**"
+      - "patches/bcm43439a0/**"
+      - "utilities/nexutil/**"
+      - "utilities/libnexio/**"
+      - ".github/workflows/build-cpz.yml"
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    # nexutil links against the host's native libnl; it is NOT cross-compiled,
+    # so this must run on an aarch64 host to produce an aarch64 binary that
+    # runs on the CardputerZero (Raspberry Pi Compute Module, aarch64).
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run build-cpz.sh
+        run: bash build-cpz.sh
+
+      - name: Compute release tag
+        id: tag
+        run: echo "tag=cpz-7.95.49-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release with artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "CardputerZero CYW43439 monitor-mode firmware (7.95.49, ${{ github.sha }})"
+          body: |
+            Nexmon-patched monitor-mode firmware for the CardputerZero's
+            onboard CYW43439 Wi-Fi chip, downgraded from stock 7.95.75 to
+            7.95.49 (the build nexmon has a published patch for), plus
+            `nexutil` built with `USE_VENDOR_CMD=1` (works against a stock,
+            unpatched mainline brcmfmac.ko — no kernel module replacement).
+
+            Scope: passive monitor mode only (`nexutil -m1`, no radiotap).
+            `-m2` (radiotap) is known to crash the SDIO bus on this chip —
+            do not use it. No frame injection is available for this chip.
+
+            Built from commit ${{ github.sha }} by build-cpz.sh.
+          files: dist/*
+          draft: false
+          prerelease: false
