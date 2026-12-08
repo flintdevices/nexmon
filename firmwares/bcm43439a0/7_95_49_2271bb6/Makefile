@@ -1,5 +1,13 @@
 include definitions.mk
 
+# Without this, a recipe that fails after its `> $@` redirection has already
+# created the target (e.g. because a required tool like `xxd` is missing)
+# leaves a truncated/empty file on disk. Since that file's mtime is newer
+# than its prerequisite, every later `make` treats the target as already
+# built and silently reuses the corrupt artifact instead of retrying —
+# bit us building 43439A0.bin when xxd wasn't installed yet (flintdevices/flint).
+.DELETE_ON_ERROR:
+
 all: $(RAM_FILE) clm.bin ucode.bin templateram.bin flashpatches.c
 
 $(RAM_FILE): SHELL:=$(shell which bash)
