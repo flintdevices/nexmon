@@ -33,6 +33,17 @@
 #define NEX_GET_CHAIN_FUNCS          460
 #define NEX_GET_CHAIN_RESOLVED_DEV   466  /* preview of the #180 fix's resolve_chained_dev() */
 
+/* issue #181 call-graph tracing -- bounded to the RAM region ONLY
+   (0x0-0x80000). Unlike the earlier reverted ROM-range peek (which hung
+   the firmware's IOCTL thread, see project memory), reading RAM is
+   already proven safe by every other custom IOCTL above. Rejects any
+   address/length that would read past RAMSIZE. */
+#define NEX_SET_PEEK_ADDR 470
+#define NEX_PEEK_RAM       471
+#define NEXMON_RAMSIZE 0x80000
+
+volatile unsigned int peek_addr = 0;
+
 volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
 volatile unsigned char filter_mac[6] = {0, 0, 0, 0, 0, 1};
@@ -152,6 +163,18 @@ wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
 
         case NEX_GET_CHAIN_RESOLVED_DEV:
             if (len == 4) { memcpy(arg, (void *) &chain_resolved_dev, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_SET_PEEK_ADDR:
+            if (len == 4) { memcpy((void *) &peek_addr, arg, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_PEEK_RAM:
+            /* bounded: refuse anything that would read outside [0, RAMSIZE) */
+            if (peek_addr < NEXMON_RAMSIZE && len <= (NEXMON_RAMSIZE - peek_addr)) {
+                memcpy(arg, (void *) peek_addr, len);
+                ret = IOCTL_SUCCESS;
+            }
             break;
 
         default:
