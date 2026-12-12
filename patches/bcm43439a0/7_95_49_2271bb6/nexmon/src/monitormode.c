@@ -31,23 +31,32 @@ extern volatile int last_rssi;
 extern volatile unsigned char last_mac[6];
 
 /*
- * issue #180 diagnostic: capture the *pointer values* of the chain that
- * the original (pre-BUILD-10) MONITOR_RADIOTAP path walked before calling
- * the crashing xmit():
- *   wl->wlc->wlcif_list->wlif->dev->chained->funcs->xmit(...)   (if wlcif_list->next)
- *   wl->dev->chained->funcs->xmit(...)                           (otherwise)
- *
- * Every field read below is a read FROM a RAM-resident struct (wl_info,
- * wlc_info, wlc_if, wl_if, hndrte_dev are all dynamically allocated
- * firmware state, never ROM) -- so these reads are the same kind already
- * proven safe for last_rssi/last_mac and wl->wlc->monitor above. We
- * deliberately stop at the *value* of chained->funcs and never dereference
- * it (funcs likely points at a ROM-resident const ops table; reading
- * *through* it hung the firmware in a live test on real hardware, see
- * issue #180/#181 comments) -- this only reads the pointer values that
- * lead up to it, which is safe and still answers "is any link in this
- * chain NULL/garbage", the actual open question in #180.
+ * issue #178: last_rssi/last_mac is a single global pair shared by every
+ * received frame -- a consumer that reads last_mac then last_rssi (two
+ * separate IOCTL round trips) can race against a newer frame landing in
+ * between, applying frame A's RSSI to frame B's MAC. filter_mac, when
+ * non-zero, restricts the *update* of last_rssi/last_mac to frames whose
+ * source MAC matches it -- the host sets its target MAC once (SET_FILTER),
+ * then last_rssi/last_mac only ever reflect that one peer, so the two
+ * reads can never straddle a frame from someone else. filter_mac all-zero
+ * (the default) disables filtering (keeps today's unfiltered behaviour).
  */
+extern volatile unsigned char filter_mac[6];
+extern volatile unsigned char filter_mac_enabled;
+
+static int
+mac_matches_filter(unsigned char *addr2) {
+    if (!filter_mac_enabled) return 1;
+    int i;
+    for (i = 0; i < 6; i++) {
+        if (addr2[i] != filter_mac[i]) return 0;
+    }
+    return 1;
+}
+
+/* issue #180 diagnostic -- see prior commit message / issue comments for
+   why these reads (RAM-resident struct fields only) are safe, unlike
+   dereferencing funcs itself (ROM-resident, hangs the firmware). */
 extern volatile unsigned int chain_wlc;
 extern volatile unsigned int chain_wlcif_list;
 extern volatile unsigned int chain_wlcif_list_next;
@@ -88,12 +97,13 @@ capture_xmit_chain(struct wl_info *wl) {
 
 void
 wl_monitor_hook(struct wl_info *wl, struct wl_rxsts *sts, struct sk_buff *p) {
-    last_rssi = sts->signal;
-
     if (p->len >= 16) {
         unsigned char *addr2 = (unsigned char *) p->data + 10;
-        int i;
-        for (i = 0; i < 6; i++) last_mac[i] = addr2[i];
+        if (mac_matches_filter(addr2)) {
+            last_rssi = sts->signal;
+            int i;
+            for (i = 0; i < 6; i++) last_mac[i] = addr2[i];
+        }
     }
 
     capture_xmit_chain(wl);

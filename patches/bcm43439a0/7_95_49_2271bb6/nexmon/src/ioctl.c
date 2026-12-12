@@ -11,6 +11,7 @@
 
 #define NEX_GET_LAST_RSSI 450
 #define NEX_GET_LAST_MAC  451
+#define NEX_SET_FILTER_MAC 452   /* issue #178: 6 bytes, all-zero disables */
 
 /* issue #180 diagnostic -- see monitormode.c for why these are safe reads
    (RAM-resident struct fields only, never dereferences into ROM). */
@@ -24,6 +25,8 @@
 
 volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
+volatile unsigned char filter_mac[6] = {0, 0, 0, 0, 0, 1};
+volatile unsigned char filter_mac_enabled = 0;
 
 volatile unsigned int chain_wlc = 1;
 volatile unsigned int chain_wlcif_list = 1;
@@ -65,6 +68,19 @@ wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
         case NEX_GET_LAST_MAC:
             if (len == 6) {
                 memcpy(arg, (void *) last_mac, 6);
+                ret = IOCTL_SUCCESS;
+            }
+            break;
+
+        case NEX_SET_FILTER_MAC:
+            if (len == 6) {
+                int i;
+                int all_zero = 1;
+                for (i = 0; i < 6; i++) {
+                    filter_mac[i] = (unsigned char) arg[i];
+                    if (arg[i] != 0) all_zero = 0;
+                }
+                filter_mac_enabled = all_zero ? 0 : 1;
                 ret = IOCTL_SUCCESS;
             }
             break;
