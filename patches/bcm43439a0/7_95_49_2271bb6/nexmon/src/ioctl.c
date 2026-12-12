@@ -44,16 +44,18 @@
 
 volatile unsigned int peek_addr = 0;
 
-/* issue #181 -- submits a raw 802.11 frame to wlan0's OWN
-   hndrte_dev->funcs->xmit, the address found by live call-graph tracing
-   via NEX_PEEK_RAM (wl->dev->funcs->xmit == 0x818f29 on this exact
-   chip/firmware -- see issue #181 comments for how it was found).
-   IMPLEMENTED BUT NEVER FLASHED/TESTED LIVE: calling this will cause the
-   radio to attempt to physically transmit `arg` as a raw 802.11 frame if
-   it works as expected. Do not activate or test this build without
-   explicit authorization -- see issue #181.
-   Uses the upstream-reserved NEX_INJECT_FRAME=408 from nexioctls.h
-   (never previously implemented for this chip). */
+/* issue #181 -- submits a raw 802.11 frame (without radiotap) for real
+   over-the-air transmission.
+   The earlier route through wl->dev->funcs->xmit never transmitted (that
+   entry point is the receive/host path, not the d11 TX path). This uses
+   the same low-level sequence as patches/bcm43430a1/7_45_41_26/nexmon/
+   src/sendframe.c: wlc_d11hdrs prepends the d11 tx header, wlc_get_txh_info
+   fills the cached tx header, and wlc_txfifo hands the packet to the d11.
+   structs.common.h for this chip exposes band/pub as void *, so the two
+   fields nexmon's sendframe reaches through the BCM43430a1 layout are read
+   by their validated offsets: wlc->band->hwrs_scb (+0x18) and
+   wlc->pub->up (+0x18). RAISES THE RADIO: calling this transmits `arg`.
+   Uses the upstream-reserved NEX_INJECT_FRAME=408 from nexioctls.h. */
 
 volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
@@ -189,14 +191,24 @@ wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
             break;
 
         case NEX_INJECT_FRAME:
-            if (len > 0 && len <= 1500 && wlc->wl && wlc->wl->dev) {
-                struct hndrte_dev *dev = wlc->wl->dev;
-                if (dev->funcs && dev->funcs->xmit) {
-                    struct sk_buff *p = pkt_buf_get_skb(wlc->osh, len);
+            if (len > 0 && len <= 1500) {
+                void *band = wlc->band;
+                void *pub = wlc->pub;
+                void *hwrs_scb = band ? *(void **)((char *) band + 0x18) : 0;
+                unsigned int up = pub ? *(unsigned int *)((char *) pub + 0x18) : 0;
+                if (hwrs_scb && up) {
+                    /* 200 bytes headroom >= wlc_d11hdrs' 0x76-byte (118)
+                       prepend, so it can skb_push into the buffer safely. */
+                    struct sk_buff *p = pkt_buf_get_skb(wlc->osh, len + 200);
                     if (p) {
+                        unsigned char txh[80] = {0};
+                        skb_pull(p, 200);
                         memcpy(p->data, arg, len);
                         p->len = len;
-                        dev->funcs->xmit(dev, dev, p);
+                        wlc_d11hdrs(wlc, p, hwrs_scb, 0, 0, 1, 1, 0, 0, 0);
+                        *(void **)((char *) p + 0x28) = hwrs_scb;
+                        wlc_get_txh_info(wlc, p, txh);
+                        wlc_txfifo(wlc, 1, p, txh, 1, 1);
                         ret = IOCTL_SUCCESS;
                     }
                 }
