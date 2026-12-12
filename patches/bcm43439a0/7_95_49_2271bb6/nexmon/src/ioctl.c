@@ -12,8 +12,26 @@
 #define NEX_GET_LAST_RSSI 450
 #define NEX_GET_LAST_MAC  451
 
+/* issue #180 diagnostic -- see monitormode.c for why these are safe reads
+   (RAM-resident struct fields only, never dereferences into ROM). */
+#define NEX_GET_CHAIN_WLC            454
+#define NEX_GET_CHAIN_WLCIF_LIST     455
+#define NEX_GET_CHAIN_WLCIF_LIST_NXT 456
+#define NEX_GET_CHAIN_WLIF           457
+#define NEX_GET_CHAIN_DEV            458
+#define NEX_GET_CHAIN_CHAINED        459
+#define NEX_GET_CHAIN_FUNCS          460
+
 volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
+
+volatile unsigned int chain_wlc = 1;
+volatile unsigned int chain_wlcif_list = 1;
+volatile unsigned int chain_wlcif_list_next = 1;
+volatile unsigned int chain_wlif = 1;
+volatile unsigned int chain_dev = 1;
+volatile unsigned int chain_chained = 1;
+volatile unsigned int chain_funcs = 1;
 
 int
 wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
@@ -49,6 +67,34 @@ wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
                 memcpy(arg, (void *) last_mac, 6);
                 ret = IOCTL_SUCCESS;
             }
+            break;
+
+        case NEX_GET_CHAIN_WLC:
+            if (len == 4) { memcpy(arg, (void *) &chain_wlc, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_CHAIN_WLCIF_LIST:
+            if (len == 4) { memcpy(arg, (void *) &chain_wlcif_list, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_CHAIN_WLCIF_LIST_NXT:
+            if (len == 4) { memcpy(arg, (void *) &chain_wlcif_list_next, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_CHAIN_WLIF:
+            if (len == 4) { memcpy(arg, (void *) &chain_wlif, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_CHAIN_DEV:
+            if (len == 4) { memcpy(arg, (void *) &chain_dev, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_CHAIN_CHAINED:
+            if (len == 4) { memcpy(arg, (void *) &chain_chained, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_CHAIN_FUNCS:
+            if (len == 4) { memcpy(arg, (void *) &chain_funcs, 4); ret = IOCTL_SUCCESS; }
             break;
 
         default:
