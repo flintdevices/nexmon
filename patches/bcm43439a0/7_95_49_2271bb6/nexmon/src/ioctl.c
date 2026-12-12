@@ -44,6 +44,16 @@
 
 volatile unsigned int peek_addr = 0;
 
+/* issue #181 -- submits a raw 802.11 frame to wlan0's OWN
+   hndrte_dev->funcs->xmit, the address found by live call-graph tracing
+   via NEX_PEEK_RAM (wl->dev->funcs->xmit == 0x818f29 on this exact
+   chip/firmware -- see issue #181 comments for how it was found).
+   IMPLEMENTED BUT NEVER FLASHED/TESTED LIVE: calling this will cause the
+   radio to attempt to physically transmit `arg` as a raw 802.11 frame if
+   it works as expected. Do not activate or test this build without
+   explicit authorization -- see issue #181. */
+#define NEX_INJECT_FRAME 472
+
 volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
 volatile unsigned char filter_mac[6] = {0, 0, 0, 0, 0, 1};
@@ -174,6 +184,21 @@ wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
             if (peek_addr < NEXMON_RAMSIZE && len <= (NEXMON_RAMSIZE - peek_addr)) {
                 memcpy(arg, (void *) peek_addr, len);
                 ret = IOCTL_SUCCESS;
+            }
+            break;
+
+        case NEX_INJECT_FRAME:
+            if (len > 0 && len <= 1500 && wlc->wl && wlc->wl->dev) {
+                struct hndrte_dev *dev = wlc->wl->dev;
+                if (dev->funcs && dev->funcs->xmit) {
+                    struct sk_buff *p = pkt_buf_get_skb(wlc->osh, len);
+                    if (p) {
+                        memcpy(p->data, arg, len);
+                        p->len = len;
+                        dev->funcs->xmit(dev, dev, p);
+                        ret = IOCTL_SUCCESS;
+                    }
+                }
             }
             break;
 
