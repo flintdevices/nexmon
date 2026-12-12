@@ -29,6 +29,11 @@
  */
 extern volatile int last_rssi;
 extern volatile unsigned char last_mac[6];
+extern volatile unsigned short last_chanspec;
+extern volatile unsigned short last_datarate;
+extern volatile unsigned char last_mcs;
+extern volatile int last_noise;
+extern volatile unsigned int last_frametype;
 
 /*
  * issue #178: last_rssi/last_mac is a single global pair shared by every
@@ -101,6 +106,11 @@ wl_monitor_hook(struct wl_info *wl, struct wl_rxsts *sts, struct sk_buff *p) {
         unsigned char *addr2 = (unsigned char *) p->data + 10;
         if (mac_matches_filter(addr2)) {
             last_rssi = sts->signal;
+            last_chanspec = sts->chanspec;
+            last_datarate = sts->datarate;
+            last_mcs = sts->mcs;
+            last_noise = sts->noise;
+            last_frametype = sts->nfrmtype;
             int i;
             for (i = 0; i < 6; i++) last_mac[i] = addr2[i];
         }

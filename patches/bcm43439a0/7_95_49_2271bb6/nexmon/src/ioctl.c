@@ -13,6 +13,15 @@
 #define NEX_GET_LAST_MAC  451
 #define NEX_SET_FILTER_MAC 452   /* issue #178: 6 bytes, all-zero disables */
 
+/* issue #177: extra per-frame metadata, same volatile-global pattern as
+   last_rssi/last_mac -- captured in monitormode.c from the wl_rxsts
+   parameter (stack/caller-provided, safe to read, same as sts->signal). */
+#define NEX_GET_LAST_CHANSPEC  461
+#define NEX_GET_LAST_DATARATE  462
+#define NEX_GET_LAST_MCS       463
+#define NEX_GET_LAST_NOISE     464
+#define NEX_GET_LAST_FRAMETYPE 465
+
 /* issue #180 diagnostic -- see monitormode.c for why these are safe reads
    (RAM-resident struct fields only, never dereferences into ROM). */
 #define NEX_GET_CHAIN_WLC            454
@@ -27,6 +36,12 @@ volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
 volatile unsigned char filter_mac[6] = {0, 0, 0, 0, 0, 1};
 volatile unsigned char filter_mac_enabled = 0;
+
+volatile unsigned short last_chanspec = 1;
+volatile unsigned short last_datarate = 1;
+volatile unsigned char last_mcs = 1;
+volatile int last_noise = 0x7FFFFFFF;
+volatile unsigned int last_frametype = 1;
 
 volatile unsigned int chain_wlc = 1;
 volatile unsigned int chain_wlcif_list = 1;
@@ -83,6 +98,26 @@ wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
                 filter_mac_enabled = all_zero ? 0 : 1;
                 ret = IOCTL_SUCCESS;
             }
+            break;
+
+        case NEX_GET_LAST_CHANSPEC:
+            if (len == 2) { memcpy(arg, (void *) &last_chanspec, 2); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_LAST_DATARATE:
+            if (len == 2) { memcpy(arg, (void *) &last_datarate, 2); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_LAST_MCS:
+            if (len == 1) { memcpy(arg, (void *) &last_mcs, 1); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_LAST_NOISE:
+            if (len == 4) { memcpy(arg, (void *) &last_noise, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_LAST_FRAMETYPE:
+            if (len == 4) { memcpy(arg, (void *) &last_frametype, 4); ret = IOCTL_SUCCESS; }
             break;
 
         case NEX_GET_CHAIN_WLC:
