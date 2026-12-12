@@ -51,8 +51,9 @@ volatile unsigned int peek_addr = 0;
    IMPLEMENTED BUT NEVER FLASHED/TESTED LIVE: calling this will cause the
    radio to attempt to physically transmit `arg` as a raw 802.11 frame if
    it works as expected. Do not activate or test this build without
-   explicit authorization -- see issue #181. */
-#define NEX_INJECT_FRAME 472
+   explicit authorization -- see issue #181.
+   Uses the upstream-reserved NEX_INJECT_FRAME=408 from nexioctls.h
+   (never previously implemented for this chip). */
 
 volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
