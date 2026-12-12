@@ -31,6 +31,7 @@
 #define NEX_GET_CHAIN_DEV            458
 #define NEX_GET_CHAIN_CHAINED        459
 #define NEX_GET_CHAIN_FUNCS          460
+#define NEX_GET_CHAIN_RESOLVED_DEV   466  /* preview of the #180 fix's resolve_chained_dev() */
 
 volatile int last_rssi = 0x7FFFFFFF;
 volatile unsigned char last_mac[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01};
@@ -50,6 +51,7 @@ volatile unsigned int chain_wlif = 1;
 volatile unsigned int chain_dev = 1;
 volatile unsigned int chain_chained = 1;
 volatile unsigned int chain_funcs = 1;
+volatile unsigned int chain_resolved_dev = 1;
 
 int
 wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
@@ -146,6 +148,10 @@ wlc_ioctl_hook(struct wlc_info *wlc, int cmd, char *arg, int len, void *wlc_if)
 
         case NEX_GET_CHAIN_FUNCS:
             if (len == 4) { memcpy(arg, (void *) &chain_funcs, 4); ret = IOCTL_SUCCESS; }
+            break;
+
+        case NEX_GET_CHAIN_RESOLVED_DEV:
+            if (len == 4) { memcpy(arg, (void *) &chain_resolved_dev, 4); ret = IOCTL_SUCCESS; }
             break;
 
         default:

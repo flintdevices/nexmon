@@ -18,15 +18,6 @@
 #define MONITOR_DROP_FRM  4
 #define MONITOR_IPV4_UDP  5
 
-/*
- * BUILD 10: corrected addr2 offset. Diagnostic 9's raw dump showed the
- * 802.11 MAC header starts at p->data byte 0 directly (no PLCP prefix in
- * this delivery path) -- addr2 sits at the textbook offset 10
- * (FC(2)+Dur(2)+addr1(6)), confirmed by addr2==addr3 twelve bytes apart in
- * the raw dump. Captures RSSI + correct source MAC entirely via the
- * already-stable MONITOR_IEEE80211 (-m1) path, no xmit/radiotap code
- * touched.
- */
 extern volatile int last_rssi;
 extern volatile unsigned char last_mac[6];
 extern volatile unsigned short last_chanspec;
@@ -35,17 +26,6 @@ extern volatile unsigned char last_mcs;
 extern volatile int last_noise;
 extern volatile unsigned int last_frametype;
 
-/*
- * issue #178: last_rssi/last_mac is a single global pair shared by every
- * received frame -- a consumer that reads last_mac then last_rssi (two
- * separate IOCTL round trips) can race against a newer frame landing in
- * between, applying frame A's RSSI to frame B's MAC. filter_mac, when
- * non-zero, restricts the *update* of last_rssi/last_mac to frames whose
- * source MAC matches it -- the host sets its target MAC once (SET_FILTER),
- * then last_rssi/last_mac only ever reflect that one peer, so the two
- * reads can never straddle a frame from someone else. filter_mac all-zero
- * (the default) disables filtering (keeps today's unfiltered behaviour).
- */
 extern volatile unsigned char filter_mac[6];
 extern volatile unsigned char filter_mac_enabled;
 
@@ -59,9 +39,12 @@ mac_matches_filter(unsigned char *addr2) {
     return 1;
 }
 
-/* issue #180 diagnostic -- see prior commit message / issue comments for
-   why these reads (RAM-resident struct fields only) are safe, unlike
-   dereferencing funcs itself (ROM-resident, hangs the firmware). */
+/*
+ * issue #180 diagnostic -- RAM-only reads of the chain the original
+ * MONITOR_RADIOTAP code walks before calling xmit(). Never dereferences
+ * funcs itself (ROM-resident on this chip; a live test showed reading
+ * through it hangs the firmware -- see #180/#181 comments).
+ */
 extern volatile unsigned int chain_wlc;
 extern volatile unsigned int chain_wlcif_list;
 extern volatile unsigned int chain_wlcif_list_next;
@@ -69,35 +52,76 @@ extern volatile unsigned int chain_wlif;
 extern volatile unsigned int chain_dev;
 extern volatile unsigned int chain_chained;
 extern volatile unsigned int chain_funcs;
+extern volatile unsigned int chain_resolved_dev;  /* preview of resolve_chained_dev() -- 0 means the fix would safely no-op, non-zero means it would call xmit() */
 
-static void
-capture_xmit_chain(struct wl_info *wl) {
+/*
+ * issue #180 root cause (found live on hardware, see issue comments):
+ * the original code unconditionally dereferenced
+ * wlcif_list->wlif->dev->chained->funcs->xmit(...) when wlcif_list->next
+ * was non-NULL, but wlif was observed NULL in that exact situation on
+ * this chip/topology (single STA interface) -- a plain NULL-pointer
+ * crash, not a ROM/addressing issue. This fixed version falls back to
+ * wl->dev (the same device wl_monitor_hook/MONITOR_IEEE80211 already
+ * uses safely) whenever the "preferred" path is missing any link, and
+ * never calls xmit() at all if the fallback is also incomplete.
+ *
+ * NOT validated with -m2 live yet beyond this fix landing cleanly --
+ * testing it is inherently the same class of risk the original crash
+ * was (SDIO bus hang), done deliberately with a watchdog reboot armed
+ * (see issue #180 comments for the exact procedure).
+ */
+static struct hndrte_dev *
+resolve_chained_dev(struct wl_info *wl) {
     struct wlc_info *wlc = wl->wlc;
-    chain_wlc = (unsigned int) wlc;
-    if (!wlc) return;
+    if (!wlc) return 0;
 
     struct wlc_if *wlcif_list = wlc->wlcif_list;
-    chain_wlcif_list = (unsigned int) wlcif_list;
-    if (!wlcif_list) return;
-    chain_wlcif_list_next = (unsigned int) wlcif_list->next;
+    struct hndrte_dev *dev = 0;
 
-    struct hndrte_dev *dev;
-    if (wlcif_list->next) {
-        struct wl_if *wlif = wlcif_list->wlif;
-        chain_wlif = (unsigned int) wlif;
-        if (!wlif) return;
-        dev = wlif->dev;
-    } else {
+    if (wlcif_list && wlcif_list->next && wlcif_list->wlif) {
+        dev = wlcif_list->wlif->dev;
+    }
+    if (!dev) {
         dev = wl->dev;
     }
-    chain_dev = (unsigned int) dev;
+    if (!dev || !dev->chained || !dev->chained->funcs) {
+        return 0;
+    }
+    return dev;
+}
+
+void
+wl_monitor_radiotap(struct wl_info *wl, struct wl_rxsts *sts, struct sk_buff *p) {
+    struct hndrte_dev *dev = resolve_chained_dev(wl);
     if (!dev) return;
 
-    struct hndrte_dev *chained = dev->chained;
-    chain_chained = (unsigned int) chained;
-    if (!chained) return;
+    struct sk_buff *p_new = pkt_buf_get_skb(wl->wlc->osh, p->len + sizeof(struct nexmon_radiotap_header));
+    if (!p_new) return;
 
-    chain_funcs = (unsigned int) chained->funcs;
+    struct nexmon_radiotap_header *frame = (struct nexmon_radiotap_header *) p_new->data;
+    struct tsf tsf;
+    wlc_bmac_read_tsf(wl->wlc_hw, &tsf.tsf_l, &tsf.tsf_h);
+
+    frame->header.it_version = 0;
+    frame->header.it_pad = 0;
+    frame->header.it_len = sizeof(struct nexmon_radiotap_header);
+    frame->header.it_present =
+          (1<<IEEE80211_RADIOTAP_TSFT)
+        | (1<<IEEE80211_RADIOTAP_FLAGS)
+        | (1<<IEEE80211_RADIOTAP_CHANNEL)
+        | (1<<IEEE80211_RADIOTAP_DBM_ANTSIGNAL);
+    frame->tsf.tsf_l = tsf.tsf_l;
+    frame->tsf.tsf_h = tsf.tsf_h;
+    frame->flags = IEEE80211_RADIOTAP_F_FCS;
+    frame->chan_freq = wlc_phy_channel2freq(CHSPEC_CHANNEL(sts->chanspec));
+    frame->chan_flags = 0;
+    frame->dbm_antsignal = sts->signal;
+
+    memcpy(p_new->data + sizeof(struct nexmon_radiotap_header), p->data + 6, p->len - 6);
+
+    p_new->len -= 6;
+
+    dev->chained->funcs->xmit(dev, dev->chained, p_new);
 }
 
 void
@@ -116,10 +140,39 @@ wl_monitor_hook(struct wl_info *wl, struct wl_rxsts *sts, struct sk_buff *p) {
         }
     }
 
-    capture_xmit_chain(wl);
+    {
+        struct wlc_info *wlc = wl->wlc;
+        chain_wlc = (unsigned int) wlc;
+        if (wlc) {
+            struct wlc_if *wlcif_list = wlc->wlcif_list;
+            chain_wlcif_list = (unsigned int) wlcif_list;
+            if (wlcif_list) {
+                chain_wlcif_list_next = (unsigned int) wlcif_list->next;
+                struct hndrte_dev *dev = 0;
+                if (wlcif_list->next) {
+                    struct wl_if *wlif = wlcif_list->wlif;
+                    chain_wlif = (unsigned int) wlif;
+                    if (wlif) dev = wlif->dev;
+                } else {
+                    dev = wl->dev;
+                }
+                chain_dev = (unsigned int) dev;
+                if (dev) {
+                    struct hndrte_dev *chained = dev->chained;
+                    chain_chained = (unsigned int) chained;
+                    if (chained) {
+                        chain_funcs = (unsigned int) chained->funcs;
+                    }
+                }
+            }
+        }
+    }
+
+    chain_resolved_dev = (unsigned int) resolve_chained_dev(wl);
 
     switch(wl->wlc->monitor & 0xFF) {
         case MONITOR_RADIOTAP:
+                wl_monitor_radiotap(wl, sts, p);
             break;
 
         case MONITOR_IEEE80211:
